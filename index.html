@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>水环管网公司南部运维中心台账</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 15px;
+            color: #333;
+        }
+
+        .instructions {
+            text-align: center;
+            margin-bottom: 20px;
+            color: #666;
+            font-size: 14px;
+        }
+
+        .control-panel {
+            text-align: center;
+            margin: 15px 0;
+            padding: 15px;
+            background-color: white;
+            border-radius: 4px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+
+        .control-panel input {
+            width: 80px;
+            padding: 8px;
+            margin-right: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            text-align: center;
+        }
+
+        .control-panel button {
+            padding: 8px 16px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+
+        .control-panel button:hover {
+            background-color: #45a049;
+        }
+
+        .status-message {
+            text-align: center;
+            margin: 10px 0;
+            padding: 8px;
+            border-radius: 4px;
+            display: none;
+        }
+
+        .success {
+            background-color: #dff0d8;
+            color: #3c763d;
+            border: 1px solid #d6e9c6;
+        }
+
+        .editing {
+            background-color: #fff3cd;
+            color: #856404;
+            border: 1px solid #ffeeba;
+        }
+
+        .error {
+            background-color: #f2dede;
+            color: #a94442;
+            border: 1px solid #ebccd1;
+        }
+
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            background-color: white;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            overflow: hidden;
+            margin-top: 15px;
+            user-select: none; /* 防止文本被选中干扰框选 */
+        }
+
+        .data-table th,
+        .data-table td {
+            padding: 12px 15px;
+            text-align: center;
+            border: 1px solid #ddd;
+            transition: background-color 0.3s;
+            vertical-align: top; /* 顶部对齐，方便多行显示 */
+            white-space: pre-wrap; /* 保留换行和空格 */
+        }
+
+        .data-table th {
+            background-color: #4CAF50;
+            color: white;
+            font-weight: bold;
+        }
+
+        .data-table tr:nth-child(even) {
+            background-color: #f9f9f9;
+        }
+
+        .data-table tr:hover {
+            background-color: #f1f1f1;
+        }
+
+        .data-table td[contenteditable="true"] {
+            outline: 2px solid #4CAF50;
+            background-color: #f0fff4;
+            min-height: 40px; /* 编辑时保持最小高度，方便多行输入 */
+        }
+
+        /* 序号列样式 */
+        .data-table td:first-child {
+            font-weight: bold;
+            background-color: #f0f9f0;
+        }
+
+        /* 选中单元格样式 */
+        .data-table td.selected {
+            background-color: #d1e7dd;
+            outline: 2px solid #2a9d8f;
+        }
+
+        @media (max-width: 768px) {
+            .data-table {
+                font-size: 14px;
+            }
+            
+            .data-table th,
+            .data-table td {
+                padding: 8px 10px;
+            }
+
+            .control-panel {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+                align-items: center;
+            }
+
+            .control-panel input {
+                margin-right: 0;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>水环管网公司南部运维中心台账</h1>
+        <p class="instructions">序号自动生成（不可编辑），点击其他单元格编辑内容；编辑时按Ctrl+Enter换行，按Enter或点击其他区域保存；可框选多个单元格按Backspace批量清除；可添加空白行；按Ctrl+Z撤销操作</p>
+        
+        <!-- 状态消息 -->
+        <div class="status-message editing" id="editingMessage">正在编辑...</div>
+        <div class="status-message success" id="successMessage">内容已保存！</div>
+        <div class="status-message error" id="errorMessage">请输入有效的行数（至少1行）</div>
+        <div class="status-message success" id="clearMessage">选中内容已清除！</div>
+        <div class="status-message success" id="undoMessage">已撤销上一步操作</div>
+        <div class="status-message error" id="noUndoMessage">没有可撤销的操作</div>
+        
+        <!-- 表格 -->
+        <table class="data-table" id="editableTable">
+            <!-- 表头 -->
+            <tr>
+                <th>序号</th>
+                <th>问题情况及地点</th>
+                <th>上报时间</th>
+                <th>上报人</th>
+                <th>完成时间</th>
+                <th>备注</th>
+            </tr>
+        </table>
+        
+        <!-- 控制区域：添加空白行 -->
+        <div class="control-panel">
+            <label for="rowCount">要添加的空白行数：</label>
+            <input type="number" id="rowCount" min="1" value="1" placeholder="输入行数">
+            <button id="addRowsBtn">添加空白行</button>
+        </div>
+    </div>
+
+    <script>
+        // 获取元素
+        const table = document.getElementById('editableTable');
+        const editingMessage = document.getElementById('editingMessage');
+        const successMessage = document.getElementById('successMessage');
+        const errorMessage = document.getElementById('errorMessage');
+        const clearMessage = document.getElementById('clearMessage');
+        const undoMessage = document.getElementById('undoMessage');
+        const noUndoMessage = document.getElementById('noUndoMessage');
+        const rowCountInput = document.getElementById('rowCount');
+        const addRowsBtn = document.getElementById('addRowsBtn');
+        
+        // 框选相关变量
+        let isSelecting = false;
+        let startCell = null;
+        let selectedCells = [];
+        
+        // 撤销功能相关变量
+        let history = []; // 存储操作历史快照
+        let historyIndex = -1; // 当前历史位置索引
+        const MAX_HISTORY = 50; // 最大历史记录数
+        
+        // 初始化表格数据
+        function initializeTable() {
+            const savedData = localStorage.getItem('tableData');
+            const tableData = savedData ? JSON.parse(savedData) : generateDefaultData();
+            // 初始化历史记录，存入初始状态
+            saveToHistory(tableData);
+            renderTable(tableData);
+            addCellClickEvents();
+            addSelectionEvents();
+            addUndoEvent();
+        }
+        
+        // 生成默认数据（20行，每行5个空白列，序号自动生成）
+        function generateDefaultData() {
+            const data = [];
+            for (let i = 0; i < 20; i++) {
+                data.push(['', '', '', '', '']);
+            }
+            return data;
+        }
+        
+        // 保存当前状态到历史记录
+        function saveToHistory(data) {
+            // 深拷贝数据，避免引用问题
+            const snapshot = JSON.parse(JSON.stringify(data));
+            
+            // 如果当前不在历史末尾，清除后面的记录
+            if (historyIndex < history.length - 1) {
+                history = history.slice(0, historyIndex + 1);
+            }
+            
+            // 添加新快照
+            history.push(snapshot);
+            historyIndex = history.length - 1;
+            
+            // 超过最大记录数时，删除最早的记录
+            if (history.length > MAX_HISTORY) {
+                history.shift();
+                historyIndex--;
+            }
+        }
+        
+        // 撤销操作（Ctrl+Z）
+        function undoLastAction() {
+            if (historyIndex <= 0) {
+                showMessage(noUndoMessage, 2000);
+                return;
+            }
+            
+            // 回退到上一个历史状态
+            historyIndex--;
+            const previousData = history[historyIndex];
+            
+            // 更新本地存储和表格
+            localStorage.setItem('tableData', JSON.stringify(previousData));
+            renderTable(previousData);
+            addCellClickEvents();
+            addSelectionEvents();
+            
+            showMessage(undoMessage, 2000);
+        }
+        
+        // 添加撤销事件监听
+        function addUndoEvent() {
+            document.addEventListener('keydown', (e) => {
+                // 按下Ctrl+Z时触发撤销
+                if (e.key === 'z' && e.ctrlKey && !e.shiftKey) {
+                    e.preventDefault();
+                    undoLastAction();
+                }
+            });
+        }
+        
+        // 渲染表格（序号自动生成）
+        function renderTable(tableData) {
+            // 清空现有数据行（保留表头）
+            const rows = table.querySelectorAll('tr');
+            for (let i = 1; i < rows.length; i++) {
+                rows[i].remove();
+            }
+            
+            // 重新渲染数据行
+            tableData.forEach((row, rowIndex) => {
+                const tr = document.createElement('tr');
+                
+                // 序号列（第一列，自动生成）
+                const indexTd = document.createElement('td');
+                indexTd.textContent = rowIndex + 1; // 序号从1开始
+                indexTd.dataset.row = rowIndex;
+                indexTd.dataset.col = 0; // 标记为序号列
+                tr.appendChild(indexTd);
+                
+                // 其他数据列（5列）
+                row.forEach((cellData, colIndex) => {
+                    const td = document.createElement('td');
+                    td.innerHTML = cellData; // 使用innerHTML渲染换行
+                    td.dataset.row = rowIndex;
+                    td.dataset.col = colIndex + 1; // 数据列从1开始编号
+                    tr.appendChild(td);
+                });
+                
+                table.appendChild(tr);
+            });
+        }
+        
+        // 添加单元格编辑事件（仅对非序号列生效）
+        function addCellClickEvents() {
+            const cells = table.querySelectorAll('td');
+            let currentCell = null;
+            let originalValue = '';
+            
+            cells.forEach(cell => {
+                // 序号列（col=0）不可编辑，跳过
+                if (cell.dataset.col === '0') return;
+                
+                cell.addEventListener('click', (e) => {
+                    // 如果不是框选操作，才进行编辑
+                    if (!isSelecting) {
+                        e.stopPropagation();
+                        if (currentCell === cell) return;
+                        
+                        // 清除之前的选中状态
+                        clearSelection();
+                        
+                        if (currentCell) {
+                            saveEdit(currentCell);
+                        }
+                        
+                        startEdit(cell);
+                    }
+                });
+            });
+            
+            // 点击表格外区域结束编辑
+            document.addEventListener('click', (e) => {
+                if (currentCell && !table.contains(e.target) && !isSelecting) {
+                    saveEdit(currentCell);
+                }
+            });
+            
+            // 键盘事件处理（Enter保存，Ctrl+Enter换行）
+            document.addEventListener('keydown', (e) => {
+                if (currentCell && !isSelecting) {
+                    // Ctrl+Enter 插入换行
+                    if (e.key === 'Enter' && e.ctrlKey) {
+                        e.preventDefault();
+                        const selection = window.getSelection();
+                        if (selection.rangeCount) {
+                            const range = selection.getRangeAt(0);
+                            const br = document.createElement('br');
+                            range.deleteContents();
+                            range.insertNode(br);
+                            // 移动光标到换行后
+                            range.setStartAfter(br);
+                            range.setEndAfter(br);
+                            selection.removeAllRanges();
+                            selection.addRange(range);
+                        }
+                    }
+                    // 普通Enter键保存编辑
+                    else if (e.key === 'Enter') {
+                        e.preventDefault();
+                        saveEdit(currentCell);
+                    }
+                }
+            });
+            
+            // 开始编辑
+            function startEdit(cell) {
+                currentCell = cell;
+                originalValue = cell.innerHTML;
+                cell.contentEditable = true;
+                cell.focus();
+                
+                // 选中单元格内容
+                const selection = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(cell);
+                selection.removeAllRanges();
+                selection.addRange(range);
+                
+                showMessage(editingMessage);
+            }
+            
+            // 保存编辑
+            function saveEdit(cell) {
+                if (!currentCell) return;
+                
+                const newValue = cell.innerHTML.trim();
+                cell.contentEditable = false;
+                
+                if (newValue !== originalValue) {
+                    // 保存当前状态到历史记录
+                    const currentData = JSON.parse(localStorage.getItem('tableData') || '[]');
+                    saveToHistory(currentData);
+                    
+                    // 更新数据
+                    saveToLocalStorage(cell.dataset.row, cell.dataset.col, newValue);
+                    showMessage(successMessage, 2000);
+                }
+                
+                currentCell = null;
+                hideAllMessages();
+            }
+        }
+        
+        // 添加框选功能事件
+        function addSelectionEvents() {
+            const cells = table.querySelectorAll('td');
+            let currentCell = null;
+            
+            // 鼠标按下开始框选
+            table.addEventListener('mousedown', (e) => {
+                if (e.target.tagName === 'TD' && e.target.dataset.col !== '0' && e.target.closest('tr') !== table.querySelector('tr:first-child')) {
+                    isSelecting = true;
+                    startCell = e.target;
+                    clearSelection();
+                    addToSelection(startCell);
+                    e.preventDefault();
+                }
+            });
+            
+            // 鼠标移动选择单元格
+            table.addEventListener('mousemove', (e) => {
+                if (isSelecting && e.target.tagName === 'TD' && e.target.dataset.col !== '0') {
+                    currentCell = e.target;
+                    updateSelection();
+                }
+            });
+            
+            // 鼠标释放结束框选
+            document.addEventListener('mouseup', () => {
+                if (isSelecting) {
+                    isSelecting = false;
+                    startCell = null;
+                }
+            });
+            
+            // 处理Backspace键清除选中内容
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Backspace' && selectedCells.length > 0) {
+                    e.preventDefault();
+                    // 保存当前状态到历史记录
+                    const currentData = JSON.parse(localStorage.getItem('tableData') || '[]');
+                    saveToHistory(currentData);
+                    
+                    clearSelectedCells();
+                }
+            });
+        }
+        
+        // 更新选择区域
+        function updateSelection() {
+            if (!startCell || !currentCell) return;
+            
+            const startRow = parseInt(startCell.dataset.row);
+            const startCol = parseInt(startCell.dataset.col);
+            const endRow = parseInt(currentCell.dataset.row);
+            const endCol = parseInt(currentCell.dataset.col);
+            
+            const minRow = Math.min(startRow, endRow);
+            const maxRow = Math.max(startRow, endRow);
+            const minCol = Math.min(startCol, endCol);
+            const maxCol = Math.max(startCol, endCol);
+            
+            clearSelection();
+            
+            for (let r = minRow; r <= maxRow; r++) {
+                for (let c = minCol; c <= maxCol; c++) {
+                    const cell = document.querySelector(`td[data-row="${r}"][data-col="${c}"]`);
+                    if (cell && cell.dataset.col !== '0') {
+                        addToSelection(cell);
+                    }
+                }
+            }
+        }
+        
+        // 添加单元格到选择列表
+        function addToSelection(cell) {
+            if (!selectedCells.includes(cell)) {
+                selectedCells.push(cell);
+                cell.classList.add('selected');
+            }
+        }
+        
+        // 清除选择状态
+        function clearSelection() {
+            selectedCells.forEach(cell => {
+                cell.classList.remove('selected');
+            });
+            selectedCells = [];
+        }
+        
+        // 清除选中单元格的内容
+        function clearSelectedCells() {
+            if (selectedCells.length === 0) return;
+            
+            let tableData = JSON.parse(localStorage.getItem('tableData') || '[]');
+            if (tableData.length === 0) {
+                tableData = generateDefaultData();
+            }
+            
+            selectedCells.forEach(cell => {
+                const row = parseInt(cell.dataset.row);
+                const col = parseInt(cell.dataset.col);
+                const dataColIndex = col - 1;
+                
+                if (tableData[row] && tableData[row][dataColIndex] !== undefined) {
+                    tableData[row][dataColIndex] = '';
+                    cell.innerHTML = '';
+                }
+            });
+            
+            localStorage.setItem('tableData', JSON.stringify(tableData));
+            clearSelection();
+            showMessage(clearMessage, 2000);
+        }
+        
+        // 保存到本地存储
+        function saveToLocalStorage(row, col, value) {
+            let tableData = JSON.parse(localStorage.getItem('tableData') || '[]');
+            
+            if (tableData.length === 0) {
+                tableData = generateDefaultData();
+            }
+            
+            const dataColIndex = parseInt(col) - 1;
+            tableData[row][dataColIndex] = value;
+            localStorage.setItem('tableData', JSON.stringify(tableData));
+        }
+        
+        // 添加空白行功能
+        function addBlankRows() {
+            const rowCount = parseInt(rowCountInput.value);
+            
+            if (isNaN(rowCount) || rowCount < 1) {
+                showMessage(errorMessage, 2000);
+                return;
+            }
+            
+            // 保存当前状态到历史记录
+            const currentData = JSON.parse(localStorage.getItem('tableData') || '[]');
+            saveToHistory(currentData);
+            
+            let tableData = currentData.length > 0 ? currentData : generateDefaultData();
+            
+            for (let i = 0; i < rowCount; i++) {
+                tableData.push(['', '', '', '', '']);
+            }
+            
+            localStorage.setItem('tableData', JSON.stringify(tableData));
+            renderTable(tableData);
+            addCellClickEvents();
+            addSelectionEvents();
+            
+            showMessage(successMessage, 2000);
+            rowCountInput.value = 1;
+        }
+        
+        // 消息显示控制
+        function showMessage(element, duration = 0) {
+            hideAllMessages();
+            element.style.display = 'block';
+            
+            if (duration > 0) {
+                setTimeout(() => {
+                    element.style.display = 'none';
+                }, duration);
+            }
+        }
+        
+        function hideAllMessages() {
+            editingMessage.style.display = 'none';
+            successMessage.style.display = 'none';
+            errorMessage.style.display = 'none';
+            clearMessage.style.display = 'none';
+            undoMessage.style.display = 'none';
+            noUndoMessage.style.display = 'none';
+        }
+        
+        // 绑定事件
+        addRowsBtn.addEventListener('click', addBlankRows);
+        rowCountInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                addBlankRows();
+            }
+        });
+        
+        // 页面加载时初始化
+        window.addEventListener('DOMContentLoaded', initializeTable);
+    </script>
+</body>
+</html>
