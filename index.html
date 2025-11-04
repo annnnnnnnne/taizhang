@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>水环管网公司南部运维中心台账</title>
+    <!-- 引入LeanCloud SDK -->
+    <script src="https://cdn.jsdelivr.net/npm/leancloud-storage@4.15.1/dist/av-min.js"></script>
     <style>
         * {
             box-sizing: border-box;
@@ -181,6 +183,7 @@
         <div class="status-message success" id="clearMessage">选中内容已清除！</div>
         <div class="status-message success" id="undoMessage">已撤销上一步操作</div>
         <div class="status-message error" id="noUndoMessage">没有可撤销的操作</div>
+        <div class="status-message error" id="cloudError">云端同步失败，请稍后重试</div>
         
         <!-- 表格 -->
         <table class="data-table" id="editableTable">
@@ -204,6 +207,15 @@
     </div>
 
     <script>
+        // LeanCloud初始化配置 - 已填入你的配置
+        const APP_ID = "d1koA01agbYqFe81BHiwvmNx-gzGzoHsz";
+        const APP_KEY = "EWvKdaaduBVZlPJxEoOJc3Mn";
+        const SERVER_URL = "https://d1koa01a.lc-cn-n1-shared.com";
+        
+        // 初始化LeanCloud
+        AV.init({ appId: APP_ID, appKey: APP_KEY, serverURLs: SERVER_URL });
+        const NetworkLedger = AV.Object.extend("NetworkLedger");
+        
         // 获取元素
         const table = document.getElementById('editableTable');
         const editingMessage = document.getElementById('editingMessage');
@@ -212,6 +224,7 @@
         const clearMessage = document.getElementById('clearMessage');
         const undoMessage = document.getElementById('undoMessage');
         const noUndoMessage = document.getElementById('noUndoMessage');
+        const cloudErrorMessage = document.getElementById('cloudError');
         const rowCountInput = document.getElementById('rowCount');
         const addRowsBtn = document.getElementById('addRowsBtn');
         
@@ -219,25 +232,60 @@
         let isSelecting = false;
         let startCell = null;
         let selectedCells = [];
+        let currentCell = null; // 全局变量，供updateSelection访问
         
         // 撤销功能相关变量
-        let history = []; // 存储操作历史快照
-        let historyIndex = -1; // 当前历史位置索引
-        const MAX_HISTORY = 50; // 最大历史记录数
+        let history = []; 
+        let historyIndex = -1; 
+        const MAX_HISTORY = 50; 
         
-        // 初始化表格数据
-        function initializeTable() {
-            const savedData = localStorage.getItem('tableData');
-            const tableData = savedData ? JSON.parse(savedData) : generateDefaultData();
-            // 初始化历史记录，存入初始状态
-            saveToHistory(tableData);
-            renderTable(tableData);
-            addCellClickEvents();
-            addSelectionEvents();
-            addUndoEvent();
+        // 初始化表格数据（从LeanCloud加载）
+        async function initializeTable() {
+            try {
+                const query = new AV.Query(NetworkLedger);
+                const ledgerList = await query.find();
+                
+                let tableData;
+                if (ledgerList.length > 0) {
+                    const ledger = ledgerList[0];
+                    tableData = ledger.get("data") || generateDefaultData();
+                    window.ledgerId = ledger.id; 
+                } else {
+                    tableData = generateDefaultData();
+                    const newLedger = new NetworkLedger();
+                    newLedger.set("data", tableData);
+                    const savedLedger = await newLedger.save();
+                    window.ledgerId = savedLedger.id;
+                }
+                
+                saveToHistory(tableData);
+                renderTable(tableData);
+                addCellClickEvents();
+                addSelectionEvents();
+                addUndoEvent();
+            } catch (error) {
+                console.error("云端数据加载失败：", error);
+                showMessage(cloudErrorMessage, 3000);
+                
+                const savedData = localStorage.getItem('tableData');
+                const tableData = savedData ? JSON.parse(savedData) : generateDefaultData();
+                
+                let localLedgerId = localStorage.getItem('localLedgerId');
+                if (!localLedgerId) {
+                    localLedgerId = 'local_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                    localStorage.setItem('localLedgerId', localLedgerId);
+                }
+                window.ledgerId = localLedgerId;
+                
+                saveToHistory(tableData);
+                renderTable(tableData);
+                addCellClickEvents();
+                addSelectionEvents();
+                addUndoEvent();
+            }
         }
         
-        // 生成默认数据（20行，每行5个空白列，序号自动生成）
+        // 生成默认数据（20行，每行5个空白列）
         function generateDefaultData() {
             const data = [];
             for (let i = 0; i < 20; i++) {
@@ -248,19 +296,15 @@
         
         // 保存当前状态到历史记录
         function saveToHistory(data) {
-            // 深拷贝数据，避免引用问题
             const snapshot = JSON.parse(JSON.stringify(data));
             
-            // 如果当前不在历史末尾，清除后面的记录
             if (historyIndex < history.length - 1) {
                 history = history.slice(0, historyIndex + 1);
             }
             
-            // 添加新快照
             history.push(snapshot);
             historyIndex = history.length - 1;
             
-            // 超过最大记录数时，删除最早的记录
             if (history.length > MAX_HISTORY) {
                 history.shift();
                 historyIndex--;
@@ -274,11 +318,9 @@
                 return;
             }
             
-            // 回退到上一个历史状态
             historyIndex--;
             const previousData = history[historyIndex];
             
-            // 更新本地存储和表格
             localStorage.setItem('tableData', JSON.stringify(previousData));
             renderTable(previousData);
             addCellClickEvents();
@@ -290,7 +332,6 @@
         // 添加撤销事件监听
         function addUndoEvent() {
             document.addEventListener('keydown', (e) => {
-                // 按下Ctrl+Z时触发撤销
                 if (e.key === 'z' && e.ctrlKey && !e.shiftKey) {
                     e.preventDefault();
                     undoLastAction();
@@ -300,29 +341,25 @@
         
         // 渲染表格（序号自动生成）
         function renderTable(tableData) {
-            // 清空现有数据行（保留表头）
             const rows = table.querySelectorAll('tr');
             for (let i = 1; i < rows.length; i++) {
                 rows[i].remove();
             }
             
-            // 重新渲染数据行
             tableData.forEach((row, rowIndex) => {
                 const tr = document.createElement('tr');
                 
-                // 序号列（第一列，自动生成）
                 const indexTd = document.createElement('td');
-                indexTd.textContent = rowIndex + 1; // 序号从1开始
+                indexTd.textContent = rowIndex + 1;
                 indexTd.dataset.row = rowIndex;
-                indexTd.dataset.col = 0; // 标记为序号列
+                indexTd.dataset.col = 0;
                 tr.appendChild(indexTd);
                 
-                // 其他数据列（5列）
                 row.forEach((cellData, colIndex) => {
                     const td = document.createElement('td');
-                    td.innerHTML = cellData; // 使用innerHTML渲染换行
+                    td.innerHTML = cellData;
                     td.dataset.row = rowIndex;
-                    td.dataset.col = colIndex + 1; // 数据列从1开始编号
+                    td.dataset.col = colIndex + 1;
                     tr.appendChild(td);
                 });
                 
@@ -333,24 +370,21 @@
         // 添加单元格编辑事件（仅对非序号列生效）
         function addCellClickEvents() {
             const cells = table.querySelectorAll('td');
-            let currentCell = null;
+            let currentEditCell = null; 
             let originalValue = '';
             
             cells.forEach(cell => {
-                // 序号列（col=0）不可编辑，跳过
                 if (cell.dataset.col === '0') return;
                 
                 cell.addEventListener('click', (e) => {
-                    // 如果不是框选操作，才进行编辑
                     if (!isSelecting) {
                         e.stopPropagation();
-                        if (currentCell === cell) return;
+                        if (currentEditCell === cell) return;
                         
-                        // 清除之前的选中状态
                         clearSelection();
                         
-                        if (currentCell) {
-                            saveEdit(currentCell);
+                        if (currentEditCell) {
+                            saveEdit(currentEditCell);
                         }
                         
                         startEdit(cell);
@@ -358,17 +392,14 @@
                 });
             });
             
-            // 点击表格外区域结束编辑
             document.addEventListener('click', (e) => {
-                if (currentCell && !table.contains(e.target) && !isSelecting) {
-                    saveEdit(currentCell);
+                if (currentEditCell && !table.contains(e.target) && !isSelecting) {
+                    saveEdit(currentEditCell);
                 }
             });
             
-            // 键盘事件处理（Enter保存，Ctrl+Enter换行）
             document.addEventListener('keydown', (e) => {
-                if (currentCell && !isSelecting) {
-                    // Ctrl+Enter 插入换行
+                if (currentEditCell && !isSelecting) {
                     if (e.key === 'Enter' && e.ctrlKey) {
                         e.preventDefault();
                         const selection = window.getSelection();
@@ -377,29 +408,24 @@
                             const br = document.createElement('br');
                             range.deleteContents();
                             range.insertNode(br);
-                            // 移动光标到换行后
                             range.setStartAfter(br);
                             range.setEndAfter(br);
                             selection.removeAllRanges();
                             selection.addRange(range);
                         }
-                    }
-                    // 普通Enter键保存编辑
-                    else if (e.key === 'Enter') {
+                    } else if (e.key === 'Enter') {
                         e.preventDefault();
-                        saveEdit(currentCell);
+                        saveEdit(currentEditCell);
                     }
                 }
             });
             
-            // 开始编辑
             function startEdit(cell) {
-                currentCell = cell;
+                currentEditCell = cell;
                 originalValue = cell.innerHTML;
                 cell.contentEditable = true;
                 cell.focus();
                 
-                // 选中单元格内容
                 const selection = window.getSelection();
                 const range = document.createRange();
                 range.selectNodeContents(cell);
@@ -409,24 +435,21 @@
                 showMessage(editingMessage);
             }
             
-            // 保存编辑
-            function saveEdit(cell) {
-                if (!currentCell) return;
+            async function saveEdit(cell) {
+                if (!currentEditCell) return;
                 
                 const newValue = cell.innerHTML.trim();
                 cell.contentEditable = false;
                 
                 if (newValue !== originalValue) {
-                    // 保存当前状态到历史记录
-                    const currentData = JSON.parse(localStorage.getItem('tableData') || '[]');
+                    const currentData = JSON.parse(localStorage.getItem('tableData') || '[]') || generateDefaultData();
                     saveToHistory(currentData);
                     
-                    // 更新数据
-                    saveToLocalStorage(cell.dataset.row, cell.dataset.col, newValue);
+                    await saveToLeanCloud(cell.dataset.row, cell.dataset.col, newValue);
                     showMessage(successMessage, 2000);
                 }
                 
-                currentCell = null;
+                currentEditCell = null;
                 hideAllMessages();
             }
         }
@@ -434,9 +457,7 @@
         // 添加框选功能事件
         function addSelectionEvents() {
             const cells = table.querySelectorAll('td');
-            let currentCell = null;
             
-            // 鼠标按下开始框选
             table.addEventListener('mousedown', (e) => {
                 if (e.target.tagName === 'TD' && e.target.dataset.col !== '0' && e.target.closest('tr') !== table.querySelector('tr:first-child')) {
                     isSelecting = true;
@@ -447,7 +468,6 @@
                 }
             });
             
-            // 鼠标移动选择单元格
             table.addEventListener('mousemove', (e) => {
                 if (isSelecting && e.target.tagName === 'TD' && e.target.dataset.col !== '0') {
                     currentCell = e.target;
@@ -455,22 +475,17 @@
                 }
             });
             
-            // 鼠标释放结束框选
             document.addEventListener('mouseup', () => {
                 if (isSelecting) {
                     isSelecting = false;
                     startCell = null;
+                    currentCell = null;
                 }
             });
             
-            // 处理Backspace键清除选中内容
             document.addEventListener('keydown', (e) => {
                 if (e.key === 'Backspace' && selectedCells.length > 0) {
                     e.preventDefault();
-                    // 保存当前状态到历史记录
-                    const currentData = JSON.parse(localStorage.getItem('tableData') || '[]');
-                    saveToHistory(currentData);
-                    
                     clearSelectedCells();
                 }
             });
@@ -518,46 +533,102 @@
             selectedCells = [];
         }
         
-        // 清除选中单元格的内容
-        function clearSelectedCells() {
+        // 清除选中单元格的内容并同步到云端
+        async function clearSelectedCells() {
             if (selectedCells.length === 0) return;
             
-            let tableData = JSON.parse(localStorage.getItem('tableData') || '[]');
-            if (tableData.length === 0) {
-                tableData = generateDefaultData();
-            }
-            
-            selectedCells.forEach(cell => {
-                const row = parseInt(cell.dataset.row);
-                const col = parseInt(cell.dataset.col);
-                const dataColIndex = col - 1;
-                
-                if (tableData[row] && tableData[row][dataColIndex] !== undefined) {
-                    tableData[row][dataColIndex] = '';
-                    cell.innerHTML = '';
+            try {
+                if (!window.ledgerId) {
+                    let localLedgerId = localStorage.getItem('localLedgerId');
+                    if (!localLedgerId) {
+                        localLedgerId = 'local_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                        localStorage.setItem('localLedgerId', localLedgerId);
+                    }
+                    window.ledgerId = localLedgerId;
                 }
-            });
-            
-            localStorage.setItem('tableData', JSON.stringify(tableData));
-            clearSelection();
-            showMessage(clearMessage, 2000);
-        }
-        
-        // 保存到本地存储
-        function saveToLocalStorage(row, col, value) {
-            let tableData = JSON.parse(localStorage.getItem('tableData') || '[]');
-            
-            if (tableData.length === 0) {
-                tableData = generateDefaultData();
+
+                // 关键修复1：创建对象后调用fetch()拉取最新数据
+                const ledger = AV.Object.createWithoutData("NetworkLedger", window.ledgerId);
+                await ledger.fetch(); // 新增：获取云端最新数据
+                let tableData = ledger.get("data") || generateDefaultData();
+                
+                saveToHistory([...tableData]);
+                
+                selectedCells.forEach(cell => {
+                    const row = parseInt(cell.dataset.row);
+                    const col = parseInt(cell.dataset.col);
+                    const dataColIndex = col - 1;
+                    if (tableData[row] && tableData[row][dataColIndex] !== undefined) {
+                        tableData[row][dataColIndex] = '';
+                        cell.innerHTML = '';
+                    }
+                });
+                
+                ledger.set("data", tableData);
+                await ledger.save();
+                localStorage.setItem('tableData', JSON.stringify(tableData));
+                
+                clearSelection();
+                showMessage(clearMessage, 2000);
+            } catch (error) {
+                console.error("清除单元格同步失败：", error);
+                showMessage(cloudErrorMessage, 3000);
+                
+                let tableData = JSON.parse(localStorage.getItem('tableData') || '[]') || generateDefaultData();
+                saveToHistory([...tableData]);
+                selectedCells.forEach(cell => {
+                    const row = parseInt(cell.dataset.row);
+                    const col = parseInt(cell.dataset.col);
+                    const dataColIndex = col - 1;
+                    if (tableData[row] && tableData[row][dataColIndex] !== undefined) {
+                        tableData[row][dataColIndex] = '';
+                        cell.innerHTML = '';
+                    }
+                });
+                localStorage.setItem('tableData', JSON.stringify(tableData));
+                clearSelection();
+                showMessage(clearMessage, 2000);
             }
-            
-            const dataColIndex = parseInt(col) - 1;
-            tableData[row][dataColIndex] = value;
-            localStorage.setItem('tableData', JSON.stringify(tableData));
         }
         
-        // 添加空白行功能
-        function addBlankRows() {
+        // 保存数据到LeanCloud
+        async function saveToLeanCloud(row, col, value) {
+            try {
+                if (!window.ledgerId) {
+                    let localLedgerId = localStorage.getItem('localLedgerId');
+                    if (!localLedgerId) {
+                        localLedgerId = 'local_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                        localStorage.setItem('localLedgerId', localLedgerId);
+                    }
+                    window.ledgerId = localLedgerId;
+                }
+
+                // 关键修复2：创建对象后调用fetch()拉取最新数据
+                const ledger = AV.Object.createWithoutData("NetworkLedger", window.ledgerId);
+                await ledger.fetch(); // 新增：获取云端最新数据
+                let tableData = ledger.get("data") || generateDefaultData();
+                
+                const dataColIndex = parseInt(col) - 1;
+                tableData[row][dataColIndex] = value;
+                
+                ledger.set("data", tableData);
+                await ledger.save();
+                localStorage.setItem('tableData', JSON.stringify(tableData));
+                return tableData;
+            } catch (error) {
+                console.error("云端同步失败：", error);
+                showMessage(cloudErrorMessage, 3000);
+                
+                let tableData = JSON.parse(localStorage.getItem('tableData') || '[]') || generateDefaultData();
+                const dataColIndex = parseInt(col) - 1;
+                tableData[row][dataColIndex] = value;
+                localStorage.setItem('tableData', JSON.stringify(tableData));
+                return tableData;
+            }
+        }
+        
+        // 添加空白行功能（核心修复）
+        async function addBlankRows() {
             const rowCount = parseInt(rowCountInput.value);
             
             if (isNaN(rowCount) || rowCount < 1) {
@@ -565,23 +636,56 @@
                 return;
             }
             
-            // 保存当前状态到历史记录
-            const currentData = JSON.parse(localStorage.getItem('tableData') || '[]');
-            saveToHistory(currentData);
-            
-            let tableData = currentData.length > 0 ? currentData : generateDefaultData();
-            
-            for (let i = 0; i < rowCount; i++) {
-                tableData.push(['', '', '', '', '']);
+            try {
+                if (!window.ledgerId) {
+                    let localLedgerId = localStorage.getItem('localLedgerId');
+                    if (!localLedgerId) {
+                        localLedgerId = 'local_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                        localStorage.setItem('localLedgerId', localLedgerId);
+                    }
+                    window.ledgerId = localLedgerId;
+                }
+
+                // 关键修复3：创建对象后调用fetch()拉取最新数据
+                const ledger = AV.Object.createWithoutData("NetworkLedger", window.ledgerId);
+                await ledger.fetch(); // 新增：获取云端最新数据（之前缺失导致无法更新）
+                let tableData = ledger.get("data") || generateDefaultData();
+                
+                saveToHistory([...tableData]);
+                
+                // 添加空白行（现在会基于最新数据追加，而非默认20行）
+                for (let i = 0; i < rowCount; i++) {
+                    tableData.push(['', '', '', '', '']);
+                }
+                
+                ledger.set("data", tableData);
+                await ledger.save();
+                localStorage.setItem('tableData', JSON.stringify(tableData));
+                
+                // 重新渲染表格（此时表格会显示新增的行）
+                renderTable(tableData);
+                addCellClickEvents();
+                addSelectionEvents();
+                
+                showMessage(successMessage, 2000);
+                rowCountInput.value = 1;
+            } catch (error) {
+                console.error("添加行同步失败：", error);
+                showMessage(cloudErrorMessage, 3000);
+                
+                // 本地降级逻辑也确保能添加行
+                let tableData = JSON.parse(localStorage.getItem('tableData') || '[]') || generateDefaultData();
+                saveToHistory([...tableData]);
+                for (let i = 0; i < rowCount; i++) {
+                    tableData.push(['', '', '', '', '']);
+                }
+                localStorage.setItem('tableData', JSON.stringify(tableData));
+                renderTable(tableData);
+                addCellClickEvents();
+                addSelectionEvents();
+                showMessage(successMessage, 2000);
+                rowCountInput.value = 1;
             }
-            
-            localStorage.setItem('tableData', JSON.stringify(tableData));
-            renderTable(tableData);
-            addCellClickEvents();
-            addSelectionEvents();
-            
-            showMessage(successMessage, 2000);
-            rowCountInput.value = 1;
         }
         
         // 消息显示控制
@@ -603,6 +707,7 @@
             clearMessage.style.display = 'none';
             undoMessage.style.display = 'none';
             noUndoMessage.style.display = 'none';
+            cloudErrorMessage.style.display = 'none';
         }
         
         // 绑定事件
@@ -614,7 +719,9 @@
         });
         
         // 页面加载时初始化
-        window.addEventListener('DOMContentLoaded', initializeTable);
+        window.addEventListener('DOMContentLoaded', async () => {
+            await initializeTable();
+        });
     </script>
 </body>
 </html>
